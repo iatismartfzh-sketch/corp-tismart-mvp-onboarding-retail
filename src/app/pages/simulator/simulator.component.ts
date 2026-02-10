@@ -1,7 +1,7 @@
 import { Component, OnInit, inject, ElementRef, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ChatSimulatorService } from '../../services/chat-simulator.service';
+import { ChatSimulatorService, FileMeta } from '../../services/chat-simulator.service';
 import { TrainingService } from '../../services/training.service';
 
 @Component({
@@ -96,13 +96,38 @@ export class SimulatorComponent implements OnInit {
     this.userInput = '';
   }
 
-  onFileSelected(event: any) {
+  async onFileSelected(event: any) {
     const file = event.target.files[0];
     if (file) {
-      this.chatService.processMessage(file.name, 'file');
+      const hash = await this.hashFile(file);
+      const dataUrl = this.createPreviewUrl(file);
+      const payload: FileMeta = {
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        hash,
+        dataUrl
+      };
+      this.chatService.processMessage(payload, 'file');
       // Reset input para permitir subir el mismo archivo después si es necesario
       event.target.value = '';
     }
+  }
+
+  private async hashFile(file: File): Promise<string> {
+    if (!crypto?.subtle) return '';
+    const buffer = await file.arrayBuffer();
+    const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(hashBuffer))
+      .map(byte => byte.toString(16).padStart(2, '0'))
+      .join('');
+  }
+
+  private createPreviewUrl(file: File): string | undefined {
+    if (!file.type || (!file.type.startsWith('image/') && file.type !== 'application/pdf')) {
+      return undefined;
+    }
+    return URL.createObjectURL(file);
   }
 
   handleOptionClick(option: string) {

@@ -6,9 +6,31 @@ import { TrainingService } from './training.service';
 import { NotificationService } from './notification.service';
 import { OpenAIService, PreguntaExamen } from './openai-examen.service';
 import { KnowledgeBaseService } from './knowledge-base.service';
+import { DNI_KNOWLEDGE_BASE } from '../data/mock-dni-knowledge';
+import type { DniKnowledgeEntry, DniImageKnowledge } from '../data/mock-dni-knowledge';
+import { RECIBO_LUZ_KNOWLEDGE_BASE } from '../data/mock-recibo-luz-knowledge';
+import type { ReciboLuzKnowledgeEntry, ReciboLuzImageKnowledge } from '../data/mock-recibo-luz-knowledge';
 
 export type ChatState = 'AWAITING_LEGAL' | 'AWAITING_DNI' | 'DOCUMENTING' | 'TRAINING' | 'AWAITING_DOCS' | 'IDLE';
 export type TrainingStep = 'MENU' | 'READING' | 'EXAM' | 'PUSH_READING';
+
+export interface FileMeta {
+  name: string;
+  size: number;
+  type: string;
+  hash: string;
+  dataUrl?: string;
+}
+
+interface DocumentoValidation {
+  ok: boolean;
+  error?: string;
+  example?: string;
+  shouldLog: boolean;
+  prefijoNormalizado?: string;
+  estructuraNormalizada?: string;
+  isExpired?: boolean;
+}
 
 export interface Message {
   text: string;
@@ -16,6 +38,7 @@ export interface Message {
   timestamp: Date;
   type: 'text' | 'file' | 'options';
   options?: string[];
+  fileMeta?: FileMeta;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -60,19 +83,26 @@ export class ChatSimulatorService {
     ]);
   }
 
-  processMessage(content: string, type: 'text' | 'file' = 'text') {
-    const userMsg: Message = { text: content, sender: 'user', timestamp: new Date(), type: type };
+  processMessage(content: string | FileMeta, type: 'text' | 'file' = 'text') {
+    const text = typeof content === 'string' ? content : content.name;
+    const userMsg: Message = {
+      text,
+      sender: 'user',
+      timestamp: new Date(),
+      type: type,
+      fileMeta: type === 'file' && typeof content !== 'string' ? content : undefined
+    };
     this.messages.update(prev => [...prev, userMsg]);
     setTimeout(() => this.logicEngine(content, type), 800);
   }
 
-  private logicEngine(input: string, type: 'text' | 'file') {
-    const text = input.toUpperCase().trim();
-
+  private logicEngine(input: string | FileMeta, type: 'text' | 'file') {
     if (type === 'file') {
-      this.handleFileProcessing(input);
+      this.handleFileProcessing(typeof input === 'string' ? { name: input, size: 0, type: '', hash: '' } : input);
       return;
     }
+
+    const text = (input as string).toUpperCase().trim();
 
     switch (this.currentState()) {
       case 'AWAITING_LEGAL':
@@ -85,7 +115,7 @@ export class ChatSimulatorService {
         break;
 
       case 'AWAITING_DNI':
-        const dniInput = input.trim();
+        const dniInput = (input as string).trim();
         const isValidDni = /^\d{8}$/.test(dniInput);
         if (!isValidDni) {
           this.addBotMsg('❌ DNI inválido. Ingresa un DNI de 8 dígitos.');
@@ -123,7 +153,7 @@ export class ChatSimulatorService {
         this.addBotMsg('Por favor, utiliza el clip 📎 para adjuntar el documento solicitado.');
         break;
       case 'TRAINING':
-        this.handleTrainingLogic(input);
+        this.handleTrainingLogic(input as string);
         break;
 
       default:
@@ -184,9 +214,13 @@ export class ChatSimulatorService {
   }
 
 
-  private handleFileProcessing(input: string) {
+  private handleFileProcessing(file: FileMeta) {
     const user = this.currentUser();
-    const fileName = input.trim();
+    const fileName = (file?.name || '').trim();
+    if (!fileName) {
+      this.addBotMsg('❌ No pudimos leer el archivo adjunto. Intenta nuevamente.');
+      return;
+    }
 
     // Si no es colaborador, seguimos el flujo de checklist
     if (user?.perfil === 'NO_COLABORADOR') {
@@ -195,7 +229,7 @@ export class ChatSimulatorService {
         this.addBotMsg('✅ Tu expediente ya está completo. Si necesitas actualizar un documento, comunícate con RR.HH.');
         return;
       }
-      const validation = this.validateDocumento(fileName, step, user.dni);
+      const validation = this.validateDocumento(file, step, user);
       if (!validation.ok) {
         if (validation.shouldLog) {
           this.trainingService.registrarEventoDocumento(
@@ -204,21 +238,34 @@ export class ChatSimulatorService {
             fileName,
             'INCORRECTO',
             validation.error,
-            validation.prefijoNormalizado
+            validation.prefijoNormalizado,
+            validation.estructuraNormalizada,
+            file.dataUrl
           );
         }
         this.addBotMsg(`❌ ${validation.error}`);
-        this.addBotMsg(`Tu documento debe mantener el siguiente formato: **${validation.example}**`);
+        if (validation.example) {
+          this.addBotMsg(`Sugerencia: **${validation.example}**`);
+        }
+        if (validation.isExpired) {
+          user.dniVencido = true;
+          this.currentUser.set({ ...user });
+        }
         return;
       }
 
-      this.addBotMsg(`Analizando documento: ${fileName}...`);
+      const analysisMsg = step === 'DNI'
+        ? 'Analizando contenido del DNI (estructura, fechas y datos)...'
+        : `Analizando documento: ${fileName}...`;
+      this.addBotMsg(analysisMsg);
 
       setTimeout(() => {
         if (step === 'DNI') {
           user.documentos!.dni_adjunto = 'ENVIADO'; // Actualiza el modelo
+          user.dniVencido = false;
+          this.currentUser.set({ ...user });
           this.trackDocumentoCargado(user, fileName);
-          this.trainingService.registrarEventoDocumento(user.dni, 'DNI', fileName);
+          this.trainingService.registrarEventoDocumento(user.dni, 'DNI', fileName, 'CORRECTO', 'Archivo recibido', undefined, undefined, file.dataUrl);
           this.notifService.push(user.nombres, 'Subió DNI 🪪'); // Dispara notificación
           this.docStep.set('RUC');
           this.addBotMsg('✅ DNI verificado. Ahora, por favor adjunta tu **Ficha RUC**.');
@@ -226,7 +273,7 @@ export class ChatSimulatorService {
         else if (step === 'RUC') {
           user.documentos!.ruc_adjunto = 'ENVIADO';
           this.trackDocumentoCargado(user, fileName);
-          this.trainingService.registrarEventoDocumento(user.dni, 'RUC', fileName);
+          this.trainingService.registrarEventoDocumento(user.dni, 'RUC', fileName, 'CORRECTO', 'Archivo recibido', undefined, undefined, file.dataUrl);
           this.notifService.push(user.nombres, 'Subió RUC 📄');
           this.docStep.set('LUZ');
           this.addBotMsg('✅ RUC verificado. Finalmente, adjunta tu **Recibo de Luz**.');
@@ -234,7 +281,7 @@ export class ChatSimulatorService {
         else if (step === 'LUZ') {
           user.documentos!.recibo_luz = 'ENVIADO';
           this.trackDocumentoCargado(user, fileName);
-          this.trainingService.registrarEventoDocumento(user.dni, 'LUZ', fileName);
+          this.trainingService.registrarEventoDocumento(user.dni, 'LUZ', fileName, 'CORRECTO', 'Archivo recibido', undefined, undefined, file.dataUrl);
           user.progreso = 'EN REVISION'; // Finaliza el estado general
           this.notifService.push(user.nombres, 'Completó carga de archivos ✅');
           this.docStep.set('FIN');
@@ -253,41 +300,47 @@ export class ChatSimulatorService {
     }
   }
 
-  private validateDocumento(fileName: string, step: 'DNI' | 'RUC' | 'LUZ', dni: string) {
-    const spec = this.getDocumentoSpec(step, dni);
-    const lower = fileName.toLowerCase();
-    const expectedExt = spec.ext;
+  private validateDocumento(file: FileMeta, step: 'DNI' | 'RUC' | 'LUZ', user: UserMock): DocumentoValidation {
+    if (step === 'DNI') {
+      return this.validateDniImagen(file, user);
+    }
+    if (step === 'LUZ') {
+      return this.validateReciboLuz(file, user);
+    }
 
-    if (!lower.endsWith(expectedExt)) {
+    const fileName = file.name || '';
+    const dni = user.dni;
+    const lower = fileName.toLowerCase();
+    const spec = this.getDocumentoSpec(step, dni);
+
+    if (!this.isAllowedDocExtension(lower)) {
       return {
         ok: false,
-        error: `Formato inválido. El archivo debe ser ${expectedExt.toUpperCase().replace('.', '')}.`,
+        error: 'Formato inválido. El formato del archivo debe ser PNG, JPG o PDF.',
         example: spec.example,
         shouldLog: false
+      };
+    }
+
+    const ext = this.getFileExtension(fileName);
+    const prefijoNormalizado = this.normalizarPrefijo(fileName, dni, ext);
+    const allowedPrefixes = this.getAllowedDocPrefixes(step, dni, spec);
+    if (!allowedPrefixes.has(prefijoNormalizado)) {
+      return {
+        ok: false,
+        error: this.getPrefijoErrorMessage(step, dni),
+        example: spec.example,
+        shouldLog: true,
+        prefijoNormalizado
       };
     }
 
     if (!lower.includes(dni)) {
       return {
         ok: false,
-        error: `Número de DNI inválido. Vuelva intentarlo, porfavor DNI: ${dni}.`,
+        error: `Nombre del archivo inválido. Vuelva intentarlo, porfavor DNI: ${dni}.`,
         example: spec.example,
         shouldLog: false
-      };
-    }
-
-    const normalizedPrefix = this.normalizarPrefijo(fileName, dni, expectedExt);
-    const expectedNormalized = this.normalizarPrefijo(spec.prefix, dni, '');
-    const learned = this.trainingService.getPrefijosAprendidos(step);
-    const hasLearned = learned.includes(normalizedPrefix);
-
-    if (normalizedPrefix !== expectedNormalized && !hasLearned) {
-      return {
-        ok: false,
-        error: 'Prefijo no reconocido. Se registró para aprendizaje. Intentalo nuevamente, Porfavor.',
-        example: spec.example,
-        shouldLog: true,
-        prefijoNormalizado: normalizedPrefix
       };
     }
 
@@ -302,6 +355,24 @@ export class ChatSimulatorService {
       return { prefix: `RUC_${dni}`, ext: '.pdf', example: `RUC_${dni}.pdf` };
     }
     return { prefix: `LUZ_${dni}`, ext: '.pdf', example: `LUZ_${dni}.pdf` };
+  }
+
+  private getAllowedDocPrefixes(step: 'DNI' | 'RUC' | 'LUZ', dni: string, spec?: { prefix: string; ext: string }) {
+    const target = spec ?? this.getDocumentoSpec(step, dni);
+    const basePrefix = this.normalizarPrefijo(`${target.prefix}${target.ext}`, dni, target.ext);
+    const learned = this.trainingService.getPrefijosAprendidos(step);
+    const allowed = [basePrefix, ...learned].filter(value => value);
+    return new Set(allowed);
+  }
+
+  private getPrefijoErrorMessage(step: 'DNI' | 'RUC' | 'LUZ', dni: string) {
+    if (step === 'DNI') {
+      return `Nombre del archivo inválido de DNI. Vuelve a Intentarlo`;
+    }
+    if (step === 'RUC') {
+      return `Nombre del archivo inválido de RUC. Vuelve a Intentarlo`;
+    }
+    return `Nombre del archivo inválido de LUZ. Vuelve a Intentarlo`;
   }
 
   private trackDocumentoCargado(user: UserMock, fileName: string) {
@@ -323,6 +394,283 @@ export class ChatSimulatorService {
       base = base.slice(0, dniIndex);
     }
     return base.toLowerCase().replace(/[^a-z]/g, '');
+  }
+
+  private getFileExtension(fileName: string): string {
+    const lastDot = fileName.lastIndexOf('.');
+    if (lastDot < 0) return '';
+    return fileName.slice(lastDot).toLowerCase();
+  }
+
+  private validateDniImagen(file: FileMeta, user: UserMock): DocumentoValidation {
+    const fileName = file.name || '';
+    const lowerName = fileName.toLowerCase();
+    const hasValidExt = this.isAllowedDocExtension(lowerName);
+
+    if (!hasValidExt) {
+      return {
+        ok: false,
+        error: 'Formato inválido. El DNI debe ser PNG, JPG o PDF.',
+        example: `DNI_${user.dni}.png`,
+        shouldLog: true
+      };
+    }
+
+    const ext = this.getFileExtension(fileName);
+    const prefijoNormalizado = this.normalizarPrefijo(fileName, user.dni, ext);
+    const spec = this.getDocumentoSpec('DNI', user.dni);
+    const allowedPrefixes = this.getAllowedDocPrefixes('DNI', user.dni, spec);
+    if (!allowedPrefixes.has(prefijoNormalizado)) {
+      return {
+        ok: false,
+        error: this.getPrefijoErrorMessage('DNI', user.dni),
+        example: spec.example,
+        shouldLog: true,
+        prefijoNormalizado
+      };
+    }
+
+    const matches = lowerName.match(/\d{8}/g);
+    if (matches && !matches.includes(user.dni)) {
+      return {
+        ok: false,
+        error: `Número de DNI inválido en el nombre del archivo.`,
+        example: `DNI_${user.dni}.png`,
+        shouldLog: true
+      };
+    }
+
+    const signature = this.normalizarDocumentoFirma(file);
+    const match = this.findDniImageMatch(file);
+    if (!match) {
+      const learned = this.trainingService.getEstructurasDni();
+      if (signature && learned.includes(signature)) {
+        return { ok: true, shouldLog: false };
+      }
+      return {
+        ok: false,
+        error: 'El archivo no parece un DNI válido o no coincide con la base de conocimiento.',
+        example: 'Foto clara del DNI vigente (anverso o reverso).',
+        shouldLog: true,
+        estructuraNormalizada: signature
+      };
+    }
+
+    if (!this.isDniStructureValid(match.image)) {
+      return {
+        ok: false,
+        error: 'La imagen no cumple la estructura visual mínima de un DNI.',
+        example: 'Asegura que la foto muestre el DNI completo y legible.',
+        shouldLog: true
+      };
+    }
+
+    if (match.entry.dni !== user.dni) {
+      return {
+        ok: false,
+        error: 'El DNI de la imagen no coincide con el número ingresado.',
+        example: 'Adjunta un DNI válido.',
+        shouldLog: true
+      };
+    }
+
+    if (!this.matchTitular(user, match.entry)) {
+      return {
+        ok: false,
+        error: 'Los datos del DNI no coinciden con el trabajador identificado.',
+        example: 'Verifica nombres y apellidos en el documento.',
+        shouldLog: true
+      };
+    }
+
+    if (match.entry.fechas.caducidadVisible && this.isExpired(match.entry.fechas.caducidad)) {
+      return {
+        ok: false,
+        error: 'DNI caducado, vuelva con un DNI vigente.',
+        shouldLog: true,
+        isExpired: true
+      };
+    }
+
+    return { ok: true, shouldLog: false };
+  }
+
+  private validateReciboLuz(file: FileMeta, user: UserMock): DocumentoValidation {
+    const fileName = file.name || '';
+    const lowerName = fileName.toLowerCase();
+    if (!this.isAllowedDocExtension(lowerName)) {
+      return {
+        ok: false,
+        error: 'Formato inválido. El recibo de luz debe ser PNG, JPG o PDF.',
+        example: 'Recibo de luz legible con datos visibles.',
+        shouldLog: false
+      };
+    }
+
+    const signature = this.normalizarDocumentoFirma(file);
+    const match = this.findReciboLuzMatch(file);
+    if (!match) {
+      const learned = this.trainingService.getEstructurasReciboLuz();
+      if (signature && learned.includes(signature)) {
+        return { ok: true, shouldLog: false };
+      }
+      return {
+        ok: false,
+        error: 'El recibo no coincide con una estructura conocida.',
+        example: 'Recibo con proveedor, direccion y total visibles.',
+        shouldLog: true,
+        estructuraNormalizada: signature
+      };
+    }
+
+    if (!this.isReciboStructureValid(match.image)) {
+      return {
+        ok: false,
+        error: 'El recibo no cumple la estructura visual minima.',
+        example: 'Recibo completo, con tablas y totales legibles.',
+        shouldLog: true,
+        estructuraNormalizada: signature
+      };
+    }
+
+    const dniEntry = this.findDniEntry(user.dni);
+    if (dniEntry) {
+      const expected = this.normalizeAddress(dniEntry.domicilio.direccion);
+      const actual = this.normalizeAddress(match.domicilio.direccion);
+      if (expected && actual && expected !== actual) {
+        return {
+          ok: false,
+          error: 'La direccion del recibo no coincide con el DNI del usuario.',
+          example: 'Adjunta un recibo con la misma direccion registrada.',
+          shouldLog: true
+        };
+      }
+    }
+
+    if (match.fechaVencimientoVisible && this.isExpired(match.fechaVencimiento)) {
+      return {
+        ok: false,
+        error: 'Recibo de luz vencido. Vuelve con un recibo vigente.',
+        shouldLog: true
+      };
+    }
+
+    return { ok: true, shouldLog: false };
+  }
+
+  private findDniImageMatch(file: FileMeta): { entry: DniKnowledgeEntry; image: DniImageKnowledge } | undefined {
+    const hash = (file.hash || '').toLowerCase();
+    const fileName = (file.name || '').toLowerCase();
+
+    for (const entry of DNI_KNOWLEDGE_BASE) {
+      const front = entry.images.front;
+      const back = entry.images.back;
+      const frontName = this.basename(front.sourceFile).toLowerCase();
+      const backName = this.basename(back.sourceFile).toLowerCase();
+
+      if (hash && (front.sourceHashSha256 === hash || back.sourceHashSha256 === hash)) {
+        return front.sourceHashSha256 === hash ? { entry, image: front } : { entry, image: back };
+      }
+
+      if (fileName && (frontName === fileName || backName === fileName)) {
+        return frontName === fileName ? { entry, image: front } : { entry, image: back };
+      }
+    }
+
+    return undefined;
+  }
+
+  private findReciboLuzMatch(file: FileMeta): ReciboLuzKnowledgeEntry | undefined {
+    const hash = (file.hash || '').toLowerCase();
+    const fileName = (file.name || '').toLowerCase();
+
+    for (const entry of RECIBO_LUZ_KNOWLEDGE_BASE) {
+      const imageName = this.basename(entry.image.sourceFile).toLowerCase();
+      if (hash && entry.image.sourceHashSha256 === hash) {
+        return entry;
+      }
+      if (fileName && imageName === fileName) {
+        return entry;
+      }
+    }
+
+    return undefined;
+  }
+
+  private isReciboStructureValid(image: ReciboLuzImageKnowledge): boolean {
+    const labels = image.text.map(item => item.label.toUpperCase());
+    return image.colorDominant !== 'UNKNOWN'
+      && labels.includes('SUMINISTRO')
+      && labels.includes('DIRECCION')
+      && labels.includes('TOTAL');
+  }
+
+  private isDniStructureValid(image: DniImageKnowledge): boolean {
+    if (image.side === 'FRONT') {
+      return image.security.hasGuillochePattern === 'YES'
+        && image.security.hasMrz === 'YES'
+        && image.security.hasSignature === 'YES';
+    }
+
+    return image.security.hasFingerprint === 'YES'
+      && image.security.hasBarcode === 'YES'
+      && image.security.hasSufragioGrid === 'YES';
+  }
+
+  private isAllowedDocExtension(lowerName: string): boolean {
+    return lowerName.endsWith('.png')
+      || lowerName.endsWith('.jpg')
+      || lowerName.endsWith('.jpeg')
+      || lowerName.endsWith('.pdf');
+  }
+
+  private matchTitular(user: UserMock, entry: DniKnowledgeEntry): boolean {
+    const userName = this.normalizeText(`${user.nombres} ${user.apellidos}`);
+    const kbName = this.normalizeText(`${entry.titular.nombres} ${entry.titular.apellidos}`);
+    return userName === kbName;
+  }
+
+  private isExpired(dateIso: string): boolean {
+    const expiresAt = new Date(`${dateIso}T23:59:59`);
+    if (Number.isNaN(expiresAt.getTime())) return false;
+    return new Date() > expiresAt;
+  }
+
+  private basename(path: string): string {
+    const normalized = (path || '').replace(/\\/g, '/');
+    const parts = normalized.split('/');
+    return parts[parts.length - 1] || '';
+  }
+
+  private normalizeText(text: string): string {
+    return (text || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private normalizeAddress(text: string): string {
+    const normalized = this.normalizeText(text).replace(/[^a-z0-9 ]/g, ' ');
+    const tokens = normalized.split(' ').filter(Boolean);
+    const cleaned = tokens.map(token => {
+      if (!/^\d+$/.test(token)) return token;
+      const trimmed = token.replace(/^0+/, '');
+      return trimmed.length ? trimmed : '0';
+    });
+    return cleaned.join(' ');
+  }
+
+  private findDniEntry(dni: string): DniKnowledgeEntry | undefined {
+    return DNI_KNOWLEDGE_BASE.find(entry => entry.dni === dni);
+  }
+
+  private normalizarDocumentoFirma(file: FileMeta): string {
+    const hash = (file.hash || '').toLowerCase();
+    if (hash) return `hash:${hash}`;
+    const name = (file.name || '').toLowerCase();
+    return name.replace(/[^a-z0-9]/g, '');
   }
 
 
