@@ -259,7 +259,9 @@ async procesarRespuestaIA(inputUsuario: string) {
     const item = this.examenActual[this.indexActual];
 
     const respuestaUser = inputUsuario.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-    const palabrasClave = (item.keywords || []).map(k => k.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+    const palabrasClave = [ ...(item.keywords || []), ...(item.learnedKeywords || [])]
+      .map(k => k.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+      
     const aciertosKeywords = palabrasClave.filter(word => respuestaUser.includes(word));
 
     const esCorrecto = aciertosKeywords.length >= 1;

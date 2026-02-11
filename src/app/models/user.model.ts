@@ -8,6 +8,10 @@ export interface UserLog {
   feedbackIA: string;
   fueCorregido?: boolean;
   capacitacion?: string;
+
+  // 👇 NUEVO (clave del entrenamiento)
+  preguntaOriginal?: string;
+  respuestaUsuario?: string;
 }
 export interface UserMock {
   id: string;

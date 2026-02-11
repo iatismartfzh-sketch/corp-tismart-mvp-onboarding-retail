@@ -5,6 +5,8 @@ import { UserMock, UserLog } from '../../models/user.model';
 import { KnowledgeBaseService } from '../../services/knowledge-base.service';
 import { CommonModule } from '@angular/common';
 
+import { TrainingService } from '../../services/training.service';
+
 @Component({
   selector: 'app-user-detail',
   standalone: true,
@@ -127,6 +129,7 @@ import { CommonModule } from '@angular/common';
 export class UserDetailComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private kbService = inject(KnowledgeBaseService);
+  private trainingService  = inject(TrainingService);
   
   user = signal<UserMock | undefined>(undefined);
 
@@ -151,11 +154,25 @@ export class UserDetailComponent implements OnInit {
     this.user.set(USER_POOL.find(u => u.dni === dni));
   }
 
+  // corregirIA(log: UserLog) {
+  //   this.kbService.teachIA(log.evento, log.detalle);
+  //   log.veredictoIA = 'CORRECTO'; 
+  //   log.fueCorregido = true;
+  //   alert('Base de conocimientos actualizada y veredicto corregido.');
+  // }
+
   corregirIA(log: UserLog) {
-    this.kbService.teachIA(log.evento, log.detalle);
-    log.veredictoIA = 'CORRECTO'; 
-    log.fueCorregido = true;
-    alert('Base de conocimientos actualizada y veredicto corregido.');
+    const user = this.user();
+
+    if (!user) return;
+
+    this.trainingService.corregirRespuestaDesdeAdmin(
+      user.dni,
+      log
+    );
+
+    this.user.set({ ...user }); // refresca UI
+    alert('IA entrenada con la respuesta del usuario.');
   }
 
   get nombresCapacitaciones() {

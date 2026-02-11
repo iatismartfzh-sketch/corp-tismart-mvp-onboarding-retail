@@ -7,6 +7,7 @@ export interface PreguntaExamen {
   keywords: string[];
   respuestaCorrecta: number;
   feedback: string;
+  learnedKeywords?: string[];
 }
 
 @Injectable({ providedIn: 'root' })

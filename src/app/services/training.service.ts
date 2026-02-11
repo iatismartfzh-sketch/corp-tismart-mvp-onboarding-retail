@@ -3,6 +3,7 @@ import { isPlatformBrowser } from '@angular/common';
 import { USER_POOL } from '../data/user-pool';
 import { UserLog } from '../models/user.model';
 import { PDF_DATA } from '../data/mock-pdf-data';
+import { PreguntaExamen } from './openai-examen.service';
 
 @Injectable({ providedIn: 'root' })
 export class TrainingService {
@@ -76,7 +77,12 @@ export class TrainingService {
         veredictoIA: esCorrecta ? 'CORRECTO' : 'INCORRECTO',
         feedbackIA: esCorrecta ? '' : feedbackIA,
         fueCorregido: false,
-        capacitacion: modulo
+        capacitacion: modulo,
+
+        // 🔥 NUEVO
+        preguntaOriginal: pregunta,
+        respuestaUsuario: respuestaUsuario
+        
       };
 
       // Se inserta al inicio para que en el dashboard aparezca lo más reciente primero
@@ -89,4 +95,80 @@ export class TrainingService {
       console.log(`Log registrado para ${usuario.nombres}:`, nuevoLog);
     }
   }
+
+  aprenderRespuesta(
+    tituloExamen: string,
+    preguntaTexto: string,
+    nuevaRespuesta: string
+  ) {
+
+    const storageKey = `examen_${tituloExamen.replace(/\s/g, '_')}`;
+    const cached = localStorage.getItem(storageKey);
+
+    if (!cached) {
+      console.warn("No existe el examen en cache");
+      return;
+    }
+
+    const parsed = JSON.parse(cached);
+    const preguntas = parsed.data as PreguntaExamen[];
+
+    const pregunta = preguntas.find(p => p.pregunta === preguntaTexto);
+
+    if (!pregunta) {
+      console.warn("No se encontró la pregunta");
+      return;
+    }
+
+    // normalizamos igual que en evaluación
+    const normalized = nuevaRespuesta
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim();
+
+    pregunta.learnedKeywords = pregunta.learnedKeywords || [];
+
+    if (!pregunta.learnedKeywords.includes(normalized)) {
+      pregunta.learnedKeywords.push(normalized);
+    }
+
+    // guardar nuevamente el examen actualizado
+    localStorage.setItem(storageKey, JSON.stringify(parsed));
+
+    console.log("🧠 IA aprendió:", normalized);
+  }
+
+  corregirRespuestaDesdeAdmin(
+    dni: string,
+    log: UserLog
+  ) {
+    if (!log.preguntaOriginal || !log.respuestaUsuario || !log.capacitacion) {
+      console.warn("Log incompleto para aprendizaje");
+      return;
+    }
+
+    const usuario = USER_POOL.find(u => u.dni === dni);
+    if (!usuario) return;
+
+    // enseñar a la IA
+    this.aprenderRespuesta(
+      log.capacitacion,
+      log.preguntaOriginal,
+      log.respuestaUsuario
+    );
+
+    // marcar como corregido
+    log.fueCorregido = true;
+    log.veredictoIA = 'CORRECTO';
+    log.feedbackIA = '';
+
+    if (this.isBrowser) {
+      localStorage.setItem('RETAIL_USER_DB', JSON.stringify(USER_POOL));
+    }
+
+    console.log("✅ Respuesta corregida y aprendida por IA");
+  }
+
+
 }
