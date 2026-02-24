@@ -13,7 +13,9 @@ export interface UserLog {
   respuestaRaw?: string;
   docTipo?: 'DNI' | 'RUC' | 'LUZ';
   docPrefijoNormalizado?: string;
+  docEstructuraNormalizada?: string;
   docNombre?: string;
+  docPreviewUrl?: string;
 }
 export interface UserMock {
   id: string;

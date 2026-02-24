@@ -117,6 +117,14 @@ import { CommonModule } from '@angular/common';
                   </button>
                 </div>
 
+                <a *ngIf="log.docPreviewUrl"
+                   [attr.href]="log.docPreviewUrl"
+                   target="_blank"
+                   rel="noopener"
+                   class="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-widest text-slate-500 hover:text-indigo-600 transition-colors">
+                  Ver imagen
+                </a>
+
                 <div *ngIf="log.fueCorregido" class="mt-2 flex items-center gap-1 text-[9px] font-bold text-emerald-500 uppercase">
                   <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
                     <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
@@ -175,7 +183,32 @@ export class UserDetailComponent implements OnInit {
   }
 
   validarDocumento(log: UserLog) {
-    if (!log.docTipo || !log.docPrefijoNormalizado) {
+    if (!log.docTipo) {
+      alert('No se puede validar: falta el tipo de documento.');
+      return;
+    }
+
+    if (log.docTipo === 'DNI' && log.docEstructuraNormalizada) {
+      this.trainingService.aprenderEstructuraDni(log.docEstructuraNormalizada);
+      log.veredictoIA = 'CORRECTO';
+      log.fueCorregido = true;
+      log.feedbackIA = 'Estructura de DNI aprobada por RR.HH.';
+      localStorage.setItem('RETAIL_USER_DB', JSON.stringify(USER_POOL));
+      alert('Validación aplicada. La IA reconocerá este DNI.');
+      return;
+    }
+
+    if (log.docTipo === 'LUZ' && log.docEstructuraNormalizada) {
+      this.trainingService.aprenderEstructuraReciboLuz(log.docEstructuraNormalizada);
+      log.veredictoIA = 'CORRECTO';
+      log.fueCorregido = true;
+      log.feedbackIA = 'Estructura de recibo aprobada por RR.HH.';
+      localStorage.setItem('RETAIL_USER_DB', JSON.stringify(USER_POOL));
+      alert('Validación aplicada. La IA reconocerá esta estructura de recibo.');
+      return;
+    }
+
+    if (!log.docPrefijoNormalizado) {
       alert('No se puede validar: falta el prefijo a entrenar.');
       return;
     }

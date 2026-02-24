@@ -86,9 +86,7 @@ export class TrainingService {
       // Se inserta al inicio para que en el dashboard aparezca lo más reciente primero
       usuario.historial.unshift(nuevoLog);
 
-      if (this.isBrowser) {
-        localStorage.setItem('RETAIL_USER_DB', JSON.stringify(USER_POOL));
-      }
+      this.persistUserPool();
 
       console.log(`Log registrado para ${usuario.nombres}:`, nuevoLog);
     }
@@ -100,7 +98,9 @@ export class TrainingService {
     nombreArchivo: string,
     veredicto: 'CORRECTO' | 'INCORRECTO' = 'CORRECTO',
     feedback: string = 'Archivo recibido',
-    prefijoNormalizado?: string
+    prefijoNormalizado?: string,
+    estructuraNormalizada?: string,
+    previewUrl?: string
   ) {
     const usuario = USER_POOL.find(u => u.dni === dni);
     if (!usuario) return;
@@ -126,13 +126,26 @@ export class TrainingService {
       capacitacion: 'DOCUMENTACIÓN',
       docTipo: tipoDocumento,
       docPrefijoNormalizado: prefijoNormalizado,
-      docNombre: nombreArchivo
+      docEstructuraNormalizada: estructuraNormalizada,
+      docNombre: nombreArchivo,
+      docPreviewUrl: previewUrl
     };
 
     usuario.historial.unshift(nuevoLog);
 
-    if (this.isBrowser) {
-      localStorage.setItem('RETAIL_USER_DB', JSON.stringify(USER_POOL));
+    this.persistUserPool();
+  }
+
+  private persistUserPool() {
+    if (!this.isBrowser) return;
+    const sanitized = USER_POOL.map(user => ({
+      ...user,
+      historial: user.historial?.map(log => log.docPreviewUrl ? { ...log, docPreviewUrl: undefined } : log)
+    }));
+    try {
+      localStorage.setItem('RETAIL_USER_DB', JSON.stringify(sanitized));
+    } catch {
+      // Evita romper el flujo si el storage excede la cuota.
     }
   }
 
@@ -163,6 +176,60 @@ export class TrainingService {
       list.push(prefijoNormalizado);
       data[tipoDocumento] = list;
       localStorage.setItem('RETAIL_DOC_PREFIXES', JSON.stringify(data));
+    }
+  }
+
+  getEstructurasReciboLuz(): string[] {
+    if (!this.isBrowser) return [];
+    const raw = localStorage.getItem('RETAIL_LUZ_STRUCTURES');
+    if (!raw) return [];
+    try {
+      const data = JSON.parse(raw);
+      return Array.isArray(data) ? data : [];
+    } catch {
+      return [];
+    }
+  }
+
+  aprenderEstructuraReciboLuz(estructuraNormalizada: string) {
+    if (!this.isBrowser || !estructuraNormalizada) return;
+    const raw = localStorage.getItem('RETAIL_LUZ_STRUCTURES');
+    let list: string[] = [];
+    try {
+      list = raw ? JSON.parse(raw) : [];
+    } catch {
+      list = [];
+    }
+    if (!list.includes(estructuraNormalizada)) {
+      list.push(estructuraNormalizada);
+      localStorage.setItem('RETAIL_LUZ_STRUCTURES', JSON.stringify(list));
+    }
+  }
+
+  getEstructurasDni(): string[] {
+    if (!this.isBrowser) return [];
+    const raw = localStorage.getItem('RETAIL_DNI_STRUCTURES');
+    if (!raw) return [];
+    try {
+      const data = JSON.parse(raw);
+      return Array.isArray(data) ? data : [];
+    } catch {
+      return [];
+    }
+  }
+
+  aprenderEstructuraDni(estructuraNormalizada: string) {
+    if (!this.isBrowser || !estructuraNormalizada) return;
+    const raw = localStorage.getItem('RETAIL_DNI_STRUCTURES');
+    let list: string[] = [];
+    try {
+      list = raw ? JSON.parse(raw) : [];
+    } catch {
+      list = [];
+    }
+    if (!list.includes(estructuraNormalizada)) {
+      list.push(estructuraNormalizada);
+      localStorage.setItem('RETAIL_DNI_STRUCTURES', JSON.stringify(list));
     }
   }
 }
