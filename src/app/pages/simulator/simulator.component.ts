@@ -100,7 +100,12 @@ export class SimulatorComponent implements OnInit {
     const file = event.target.files[0];
     if (file) {
       const hash = await this.hashFile(file);
-      const dataUrl = this.createPreviewUrl(file);
+      let dataUrl: string | undefined;
+      try {
+        dataUrl = await this.readFileAsDataUrl(file);
+      } catch {
+        dataUrl = undefined;
+      }
       const payload: FileMeta = {
         name: file.name,
         size: file.size,
@@ -123,11 +128,16 @@ export class SimulatorComponent implements OnInit {
       .join('');
   }
 
-  private createPreviewUrl(file: File): string | undefined {
+  private async readFileAsDataUrl(file: File): Promise<string | undefined> {
     if (!file.type || (!file.type.startsWith('image/') && file.type !== 'application/pdf')) {
       return undefined;
     }
-    return URL.createObjectURL(file);
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
+      reader.readAsDataURL(file);
+    });
   }
 
   handleOptionClick(option: string) {
